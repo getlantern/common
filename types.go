@@ -105,6 +105,12 @@ const (
 	// "unknown field dialeroptions", so the server sends the proxyless
 	// download_detour only to clients advertising this.
 	CapabilityOutlineSmartDialer = "outline_smart_dialer"
+
+	// CapabilityLocalizedLocations: the client replaces the Country and City it
+	// holds for an outbound tag when a config changes them, so the server sends
+	// them in ConfigRequest.Locale's language instead of English. Earlier clients
+	// keep the first names they saw, so localizing theirs lists a country twice.
+	CapabilityLocalizedLocations = "localized_locations"
 )
 
 type ServerLocation struct {
