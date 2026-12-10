@@ -106,6 +106,14 @@ const (
 	// download_detour only to clients advertising this.
 	CapabilityOutlineSmartDialer = "outline_smart_dialer"
 
+	// CapabilityECHOuterServerName: the client's TLS options accept
+	// ech.outer_server_name with utls enabled (naive outbounds reject it), which
+	// sends that name as the outer SNI in place of the ECHConfig's public_name.
+	// Earlier clients can't, and Cloudflare's public_name is blocked in some
+	// regions, so the server assigns Cloudflare-fronted tracks only to clients
+	// advertising this.
+	CapabilityECHOuterServerName = "ech_outer_server_name"
+
 	// CapabilityLocalizedLocations: the client replaces the Country and City it
 	// holds for an outbound tag when a config changes them, so the server sends
 	// them in ConfigRequest.Locale's language instead of English. Earlier clients
