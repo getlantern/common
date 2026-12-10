@@ -25,6 +25,10 @@ const (
 	MaxMessageBodyLength  = 2048
 	MaxButtonLabelLength  = 128
 	MaxActionURLLength    = 2048
+	MaxCardImageBytes     = 128 << 10
+	MaxCardImageDimension = 1600
+	MaxCardTitleLength    = 128
+	MaxCardOverlineLength = 128
 	MaxSupportedSurfaces  = 16
 	MaxSupportedActions   = 32
 )
@@ -34,7 +38,8 @@ const (
 type Surface string
 
 const (
-	SurfaceSnackbar Surface = "snackbar"
+	SurfaceSnackbar  Surface = "snackbar"
+	SurfaceImageCard Surface = "image_card"
 )
 
 // ActionType identifies an allowlisted operation initiated by a message
@@ -58,33 +63,38 @@ type ClientCapabilities struct {
 // message. Authentication and canonical user identity are supplied by the
 // transport/account layer, not asserted in this payload.
 type UserMessageRequest struct {
-	Locale         string             `json:"locale"`
-	Platform       string             `json:"platform"`
-	AppVersion     string             `json:"app_version"`
-	Capabilities   ClientCapabilities `json:"capabilities"`
-	SeenDisplayIDs []string           `json:"seen_display_ids,omitempty"`
+	Locale       string             `json:"locale"`
+	Platform     string             `json:"platform"`
+	AppVersion   string             `json:"app_version"`
+	Capabilities ClientCapabilities `json:"capabilities"`
+	// A published delivery has an immutable image. The response may omit its
+	// bytes when this client already holds that delivery in its image cache.
+	CachedCardDeliveryID string   `json:"cached_card_delivery_id,omitempty"`
+	SeenDisplayIDs       []string `json:"seen_display_ids,omitempty"`
 }
 
-// UserMessageResponse contains at most one resolved message. A nil Message
-// means no message is currently eligible for this client.
+// UserMessageResponse lists the preferred message and, for an image card, an
+// optional snackbar for clients whose local presentation conditions are unmet.
 type UserMessageResponse struct {
 	Message             *ResolvedUserMessage `json:"message,omitempty"`
+	FallbackMessage     *ResolvedUserMessage `json:"fallback_message,omitempty"`
 	PollIntervalSeconds int                  `json:"poll_interval_seconds"`
 }
 
 // ResolvedUserMessage is presentation-ready. It deliberately excludes
 // campaign targeting and other backoffice-only state.
 type ResolvedUserMessage struct {
-	DisplayID   string    `json:"display_id"`
-	CampaignID  string    `json:"campaign_id"`
-	RevisionID  string    `json:"revision_id"`
-	DeliveryID  string    `json:"delivery_id"`
-	Surface     Surface   `json:"surface"`
-	Locale      string    `json:"locale"`
-	Body        string    `json:"body"`
-	ButtonLabel string    `json:"button_label,omitempty"`
-	Action      *Action   `json:"action,omitempty"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	DisplayID   string     `json:"display_id"`
+	CampaignID  string     `json:"campaign_id"`
+	RevisionID  string     `json:"revision_id"`
+	DeliveryID  string     `json:"delivery_id"`
+	Surface     Surface    `json:"surface"`
+	Locale      string     `json:"locale"`
+	Body        string     `json:"body"`
+	ButtonLabel string     `json:"button_label,omitempty"`
+	Action      *Action    `json:"action,omitempty"`
+	Card        *ImageCard `json:"card,omitempty"`
+	ExpiresAt   time.Time  `json:"expires_at"`
 }
 
 // Action contains the data required for an allowlisted client operation.
@@ -92,4 +102,13 @@ type ResolvedUserMessage struct {
 type Action struct {
 	Type ActionType `json:"type"`
 	URL  string     `json:"url,omitempty"`
+}
+
+// ImageCard is a localized, single-image message for a connected Action Mode user.
+type ImageCard struct {
+	Image    []byte `json:"image,omitempty"`
+	Width    int    `json:"width"`
+	Height   int    `json:"height"`
+	Title    string `json:"title"`
+	Overline string `json:"overline,omitempty"`
 }

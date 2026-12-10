@@ -1,8 +1,12 @@
 package usermessage
 
 import (
+	"bytes"
 	"fmt"
+	"image/jpeg"
+	"image/png"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -36,6 +40,11 @@ func (r UserMessageRequest) Validate() error {
 	}
 	if err := r.Capabilities.Validate(); err != nil {
 		return err
+	}
+	if r.CachedCardDeliveryID != "" {
+		if err := validateOpaqueID("cached_card_delivery_id", r.CachedCardDeliveryID, MaxDiagnosticIDLength); err != nil {
+			return err
+		}
 	}
 	if len(r.SeenDisplayIDs) > MaxSeenDisplayIDs {
 		return invalid("seen_display_ids", fmt.Sprintf("must contain at most %d entries", MaxSeenDisplayIDs))
@@ -111,6 +120,14 @@ func (r UserMessageResponse) Validate() error {
 			fmt.Sprintf("must be between 1 and %d", MaxPollIntervalSeconds),
 		)
 	}
+	if r.FallbackMessage != nil {
+		if r.Message == nil || r.Message.Surface != SurfaceImageCard || r.FallbackMessage.Surface != SurfaceSnackbar {
+			return invalid("fallback_message", "must be a snackbar alternative to an image card")
+		}
+		if err := r.FallbackMessage.Validate(); err != nil {
+			return err
+		}
+	}
 	if r.Message != nil {
 		return r.Message.Validate()
 	}
@@ -135,10 +152,24 @@ func (m ResolvedUserMessage) Validate() error {
 	if !m.Surface.Valid() {
 		return invalid("message.surface", fmt.Sprintf("unsupported value %q", m.Surface))
 	}
+	if m.Surface == SurfaceImageCard {
+		if m.Card == nil {
+			return invalid("message.card", "is required for an image card")
+		}
+		if err := m.Card.Validate(); err != nil {
+			return err
+		}
+	} else if m.Card != nil {
+		return invalid("message.card", "is only supported on an image card")
+	}
 	if err := validateLocale("message.locale", m.Locale); err != nil {
 		return err
 	}
-	if err := validatePlainText("message.body", m.Body, MaxMessageBodyLength, true, true); err != nil {
+	body := m.Body
+	if m.Surface == SurfaceImageCard {
+		body = cardPlainText(body)
+	}
+	if err := validatePlainText("message.body", body, MaxMessageBodyLength, true, true); err != nil {
 		return err
 	}
 	if m.ExpiresAt.IsZero() {
@@ -190,7 +221,7 @@ func (a Action) Validate() error {
 
 // Valid reports whether s is supported by this version of the contract.
 func (s Surface) Valid() bool {
-	return s == SurfaceSnackbar
+	return s == SurfaceSnackbar || s == SurfaceImageCard
 }
 
 // Valid reports whether t is supported by this version of the contract.
@@ -271,3 +302,38 @@ func containsDisallowedControl(value string, allowLineBreaks bool) bool {
 func invalid(field, reason string) error {
 	return &ValidationError{Field: field, Reason: reason}
 }
+
+// Validate checks the presentation limits and verifies the dimensions against
+// the image header before a client allocates pixels. A fetcher must restore
+// omitted image bytes from its matching delivery cache before validation.
+func (c ImageCard) Validate() error {
+	if err := validatePlainText("message.card.title", cardPlainText(c.Title), MaxCardTitleLength, true, true); err != nil {
+		return err
+	}
+	if err := validatePlainText("message.card.overline", cardPlainText(c.Overline), MaxCardOverlineLength, true, false); err != nil {
+		return err
+	}
+	if c.Width < 1 || c.Height < 1 || c.Width > MaxCardImageDimension || c.Height > MaxCardImageDimension || c.Width < c.Height || c.Width*9 > c.Height*16 {
+		return invalid("message.card", "image must be between square and 16:9 and within pixel limits")
+	}
+	if len(c.Image) == 0 || len(c.Image) > MaxCardImageBytes {
+		return invalid("message.card.image", "missing or oversized raster")
+	}
+	r := bytes.NewReader(c.Image)
+	decode := jpeg.DecodeConfig
+	if bytes.HasPrefix(c.Image, []byte("\x89PNG\r\n\x1a\n")) {
+		decode = png.DecodeConfig
+	}
+	cfg, err := decode(r)
+	if err != nil || cfg.Width != c.Width || cfg.Height != c.Height {
+		return invalid("message.card.image", "must be a JPEG or PNG matching its declared dimensions")
+	}
+	return nil
+}
+
+var cardBold = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+
+func cardPlainText(s string) string { return cardBold.ReplaceAllString(s, "$1") }
+
+// CardTextLength counts visible UTF-8 bytes; paired bold markers take no space.
+func CardTextLength(s string) int { return len(cardPlainText(s)) }

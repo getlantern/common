@@ -1,8 +1,11 @@
 package usermessage
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -535,4 +538,63 @@ func assertValidationField(t *testing.T, err error, field string) {
 	var validationErr *ValidationError
 	require.True(t, errors.As(err, &validationErr))
 	assert.Equal(t, field, validationErr.Field)
+}
+
+func TestImageCardResponse(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 16, 9))
+	var pngBytes bytes.Buffer
+	require.NoError(t, png.Encode(&pngBytes, img))
+	response := validResponse()
+	fallback := *response.Message
+	response.FallbackMessage = &fallback
+	response.Message.Surface = SurfaceImageCard
+	response.Message.Card = &ImageCard{Title: "Community impact", Image: pngBytes.Bytes(), Width: 16, Height: 9}
+	require.NoError(t, response.Validate())
+	var decoded UserMessageResponse
+	data, err := json.Marshal(response)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.Equal(t, response, decoded)
+	for _, tc := range []struct {
+		name   string
+		change func(*ImageCard)
+	}{
+		{"missing raster", func(c *ImageCard) { c.Image = nil }},
+		{"oversized raster", func(c *ImageCard) { c.Image = make([]byte, MaxCardImageBytes+1) }},
+		{"wrong dimensions", func(c *ImageCard) { c.Width = 15 }},
+		{"tall", func(c *ImageCard) { c.Width = 8 }},
+		{"wide", func(c *ImageCard) { c.Width = 17 }},
+		{"huge", func(c *ImageCard) { c.Width = MaxCardImageDimension + 1 }},
+		{"missing title", func(c *ImageCard) { c.Title = " " }},
+		{"invalid bytes", func(c *ImageCard) { c.Image = []byte("not an image") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := *response.Message.Card
+			tc.change(&card)
+			require.Error(t, card.Validate())
+		})
+	}
+	fallback.Surface = SurfaceImageCard
+	require.Error(t, response.Validate())
+	response.FallbackMessage = nil
+	response.Message.Surface = SurfaceSnackbar
+	require.Error(t, response.Validate())
+	response.Message.Surface = SurfaceImageCard
+	response.Message.Card = nil
+	require.Error(t, response.Validate())
+}
+
+func TestImageCardCapabilitiesAndCacheHint(t *testing.T) {
+	request := validRequest()
+	request.Capabilities.Surfaces = append(request.Capabilities.Surfaces, SurfaceImageCard)
+	request.CachedCardDeliveryID = "delivery-1"
+	require.NoError(t, request.Validate())
+	request.CachedCardDeliveryID = "not an ID"
+	require.Error(t, request.Validate())
+}
+
+func TestCardTextLength(t *testing.T) {
+	require.Equal(t, len("in Iran"), CardTextLength("in **Iran**"))
+	require.Equal(t, len("一个"), CardTextLength("**一个**"))
+	require.Equal(t, len("**open"), CardTextLength("**open"))
 }
