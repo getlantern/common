@@ -165,11 +165,11 @@ func (m ResolvedUserMessage) Validate() error {
 	if err := validateLocale("message.locale", m.Locale); err != nil {
 		return err
 	}
-	body := m.Body
 	if m.Surface == SurfaceImageCard {
-		body = cardPlainText(body)
-	}
-	if err := validatePlainText("message.body", body, MaxMessageBodyLength, true, true); err != nil {
+		if err := ValidateCardText("message.body", m.Body, MaxMessageBodyLength, true); err != nil {
+			return err
+		}
+	} else if err := validatePlainText("message.body", m.Body, MaxMessageBodyLength, true, true); err != nil {
 		return err
 	}
 	if m.ExpiresAt.IsZero() {
@@ -307,10 +307,10 @@ func invalid(field, reason string) error {
 // the image header before a client allocates pixels. A fetcher must restore
 // omitted image bytes from its matching delivery cache before validation.
 func (c ImageCard) Validate() error {
-	if err := validatePlainText("message.card.title", cardPlainText(c.Title), MaxCardTitleLength, true, true); err != nil {
+	if err := ValidateCardText("message.card.title", c.Title, MaxCardTitleLength, true); err != nil {
 		return err
 	}
-	if err := validatePlainText("message.card.overline", cardPlainText(c.Overline), MaxCardOverlineLength, true, false); err != nil {
+	if err := ValidateCardText("message.card.overline", c.Overline, MaxCardOverlineLength, false); err != nil {
 		return err
 	}
 	if c.Width < 1 || c.Height < 1 || c.Width > MaxCardImageDimension || c.Height > MaxCardImageDimension || c.Width < c.Height || c.Width*9 > c.Height*16 {
@@ -337,3 +337,8 @@ func cardPlainText(s string) string { return cardBold.ReplaceAllString(s, "$1") 
 
 // CardTextLength counts visible UTF-8 bytes; paired bold markers take no space.
 func CardTextLength(s string) int { return len(cardPlainText(s)) }
+
+// ValidateCardText applies the same visible-text rules at publication and delivery.
+func ValidateCardText(field, value string, max int, required bool) error {
+	return validatePlainText(field, cardPlainText(value), max, true, required)
+}

@@ -597,4 +597,7 @@ func TestCardTextLength(t *testing.T) {
 	require.Equal(t, len("in Iran"), CardTextLength("in **Iran**"))
 	require.Equal(t, len("一个"), CardTextLength("**一个**"))
 	require.Equal(t, len("**open"), CardTextLength("**open"))
+	require.Error(t, ValidateCardText("title", "** **", MaxCardTitleLength, true))
+	require.Error(t, ValidateCardText("overline", "x\x00", MaxCardOverlineLength, false))
+	require.NoError(t, ValidateCardText("body", "a**b**", 2, true))
 }
