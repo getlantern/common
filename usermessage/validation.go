@@ -313,32 +313,39 @@ func (c ImageCard) Validate() error {
 	if err := ValidateCardText("message.card.overline", c.Overline, MaxCardOverlineLength, false); err != nil {
 		return err
 	}
-	if c.Width < 1 || c.Height < 1 || c.Width > MaxCardImageDimension || c.Height > MaxCardImageDimension || c.Width < c.Height || c.Width*9 > c.Height*16 {
-		return invalid("message.card", "image must be between square and 16:9 and within pixel limits")
+	w, h, err := CardImageSize(c.Image)
+	if err != nil {
+		return invalid("message.card.image", err.Error())
 	}
-	if len(c.Image) == 0 || len(c.Image) > MaxCardImageBytes {
-		return invalid("message.card.image", "missing or oversized raster")
-	}
-	r := bytes.NewReader(c.Image)
-	decode := jpeg.DecodeConfig
-	if bytes.HasPrefix(c.Image, []byte("\x89PNG\r\n\x1a\n")) {
-		decode = png.DecodeConfig
-	}
-	cfg, err := decode(r)
-	if err != nil || cfg.Width != c.Width || cfg.Height != c.Height {
-		return invalid("message.card.image", "must be a JPEG or PNG matching its declared dimensions")
+	if w != c.Width || h != c.Height {
+		return invalid("message.card.image", "image must match its declared dimensions")
 	}
 	return nil
 }
 
+// CardImageSize checks the JPEG or PNG header and size limits without decoding pixels.
+func CardImageSize(data []byte) (width, height int, err error) {
+	if len(data) == 0 || len(data) > MaxCardImageBytes {
+		return 0, 0, fmt.Errorf("image must be between 1 and %d bytes", MaxCardImageBytes)
+	}
+	decode := jpeg.DecodeConfig
+	if bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+		decode = png.DecodeConfig
+	}
+	cfg, err := decode(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0, fmt.Errorf("expected a JPEG or PNG image")
+	}
+	w, h := cfg.Width, cfg.Height
+	if h < 1 || w < h || w > MaxCardImageDimension || w*9 > h*16 {
+		return 0, 0, fmt.Errorf("image must be between square and 16:9, up to %d pixels per side", MaxCardImageDimension)
+	}
+	return w, h, nil
+}
+
 var cardBold = regexp.MustCompile(`\*\*([^*]+)\*\*`)
-
-func cardPlainText(s string) string { return cardBold.ReplaceAllString(s, "$1") }
-
-// CardTextLength counts visible UTF-8 bytes; paired bold markers take no space.
-func CardTextLength(s string) int { return len(cardPlainText(s)) }
 
 // ValidateCardText applies the same visible-text rules at publication and delivery.
 func ValidateCardText(field, value string, max int, required bool) error {
-	return validatePlainText(field, cardPlainText(value), max, true, required)
+	return validatePlainText(field, cardBold.ReplaceAllString(value, "$1"), max, true, required)
 }

@@ -562,9 +562,6 @@ func TestImageCardResponse(t *testing.T) {
 		{"missing raster", func(c *ImageCard) { c.Image = nil }},
 		{"oversized raster", func(c *ImageCard) { c.Image = make([]byte, MaxCardImageBytes+1) }},
 		{"wrong dimensions", func(c *ImageCard) { c.Width = 15 }},
-		{"tall", func(c *ImageCard) { c.Width = 8 }},
-		{"wide", func(c *ImageCard) { c.Width = 17 }},
-		{"huge", func(c *ImageCard) { c.Width = MaxCardImageDimension + 1 }},
 		{"missing title", func(c *ImageCard) { c.Title = " " }},
 		{"invalid bytes", func(c *ImageCard) { c.Image = []byte("not an image") }},
 	} {
@@ -593,10 +590,20 @@ func TestImageCardCapabilitiesAndCacheHint(t *testing.T) {
 	require.Error(t, request.Validate())
 }
 
-func TestCardTextLength(t *testing.T) {
-	require.Equal(t, len("in Iran"), CardTextLength("in **Iran**"))
-	require.Equal(t, len("一个"), CardTextLength("**一个**"))
-	require.Equal(t, len("**open"), CardTextLength("**open"))
+func TestCardImageSizeRejectsUnsupportedDimensions(t *testing.T) {
+	for _, bounds := range []image.Rectangle{image.Rect(0, 0, 17, 9), image.Rect(0, 0, 9, 10), image.Rect(0, 0, MaxCardImageDimension+1, 1000)} {
+		var b bytes.Buffer
+		require.NoError(t, png.Encode(&b, image.NewGray(bounds)))
+		_, _, err := CardImageSize(b.Bytes())
+		require.Error(t, err)
+	}
+}
+
+func TestValidateCardText(t *testing.T) {
+	require.NoError(t, ValidateCardText("title", "in **Iran**", len("in Iran"), true))
+	require.NoError(t, ValidateCardText("title", "**一个**", len("一个"), true))
+	require.Error(t, ValidateCardText("title", "**一个**", len("一个")-1, true))
+	require.Error(t, ValidateCardText("title", "**open", len("open"), true))
 	require.Error(t, ValidateCardText("title", "** **", MaxCardTitleLength, true))
 	require.Error(t, ValidateCardText("overline", "x\x00", MaxCardOverlineLength, false))
 	require.NoError(t, ValidateCardText("body", "a**b**", 2, true))
