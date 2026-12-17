@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"image"
+	"image/jpeg"
 	"image/png"
 	"strings"
 	"testing"
@@ -571,14 +572,44 @@ func TestImageCardResponse(t *testing.T) {
 			require.Error(t, card.Validate())
 		})
 	}
+	fallback.Body = ""
+	assertValidationField(t, response.Validate(), "fallback_message.body")
+	fallback.Body = "Read more"
+	fallback.Action = &Action{Type: ActionTypeOpenHTTPSURL, URL: "http://example.com"}
+	assertValidationField(t, response.Validate(), "fallback_message.action.url")
 	fallback.Surface = SurfaceImageCard
-	require.Error(t, response.Validate())
+	assertValidationField(t, response.Validate(), "fallback_message")
 	response.FallbackMessage = nil
 	response.Message.Surface = SurfaceSnackbar
 	require.Error(t, response.Validate())
 	response.Message.Surface = SurfaceImageCard
 	response.Message.Card = nil
 	require.Error(t, response.Validate())
+}
+
+func TestImageCardRejectsTruncatedPayload(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 16, 9))
+	var pngData, jpegData bytes.Buffer
+	require.NoError(t, png.Encode(&pngData, img))
+	require.NoError(t, jpeg.Encode(&jpegData, img, nil))
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+		cut  int
+	}{
+		{"PNG header only", pngData.Bytes(), 33},
+		{"JPEG missing end marker", jpegData.Bytes(), jpegData.Len() - 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := ImageCard{Title: "Impact", Image: tc.data, Width: 16, Height: 9}
+			require.NoError(t, card.Validate())
+			card.Image = tc.data[:tc.cut]
+			_, _, err := CardImageSize(card.Image)
+			require.NoError(t, err)
+			assertValidationField(t, card.Validate(), "message.card.image")
+		})
+	}
 }
 
 func TestImageCardCapabilitiesAndCacheHint(t *testing.T) {
@@ -603,6 +634,7 @@ func TestValidateCardText(t *testing.T) {
 	require.NoError(t, ValidateCardText("title", "in **Iran**", len("in Iran"), true))
 	require.NoError(t, ValidateCardText("title", "**一个**", len("一个"), true))
 	require.Error(t, ValidateCardText("title", "**一个**", len("一个")-1, true))
+	require.NoError(t, ValidateCardText("title", "**open", len("**open"), true))
 	require.Error(t, ValidateCardText("title", "**open", len("open"), true))
 	require.Error(t, ValidateCardText("title", "** **", MaxCardTitleLength, true))
 	require.Error(t, ValidateCardText("overline", "x\x00", MaxCardOverlineLength, false))

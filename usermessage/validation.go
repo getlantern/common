@@ -3,6 +3,7 @@ package usermessage
 import (
 	"bytes"
 	"fmt"
+	"image"
 	"image/jpeg"
 	"image/png"
 	"net/url"
@@ -125,6 +126,9 @@ func (r UserMessageResponse) Validate() error {
 			return invalid("fallback_message", "must be a snackbar alternative to an image card")
 		}
 		if err := r.FallbackMessage.Validate(); err != nil {
+			if fieldErr, ok := err.(*ValidationError); ok {
+				return invalid("fallback_"+fieldErr.Field, fieldErr.Reason)
+			}
 			return err
 		}
 	}
@@ -303,9 +307,8 @@ func invalid(field, reason string) error {
 	return &ValidationError{Field: field, Reason: reason}
 }
 
-// Validate checks the presentation limits and verifies the dimensions against
-// the image header before a client allocates pixels. A fetcher must restore
-// omitted image bytes from its matching delivery cache before validation.
+// Validate checks the size and dimensions before decoding the full image.
+// Callers must restore omitted image bytes from the matching delivery cache first.
 func (c ImageCard) Validate() error {
 	if err := ValidateCardText("message.card.title", c.Title, MaxCardTitleLength, true); err != nil {
 		return err
@@ -319,6 +322,9 @@ func (c ImageCard) Validate() error {
 	}
 	if w != c.Width || h != c.Height {
 		return invalid("message.card.image", "image must match its declared dimensions")
+	}
+	if _, _, err := image.Decode(bytes.NewReader(c.Image)); err != nil {
+		return invalid("message.card.image", "image data is incomplete or invalid")
 	}
 	return nil
 }
