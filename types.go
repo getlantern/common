@@ -119,6 +119,13 @@ const (
 	// them in ConfigRequest.Locale's language instead of English. Earlier clients
 	// keep the first names they saw, so localizing theirs lists a country twice.
 	CapabilityLocalizedLocations = "localized_locations"
+
+	// CapabilityProxylessProbes: the client runs the ProxylessProbes in a
+	// ConfigResponse through its proxyless path and returns their results in
+	// its next ConfigRequest.ProxylessProbeResults. Earlier clients reject a
+	// config with an unknown field, so the server sends probes only to clients
+	// advertising this.
+	CapabilityProxylessProbes = "proxyless_probes"
 )
 
 type ServerLocation struct {
@@ -291,6 +298,74 @@ type ConfigResponse struct {
 	// source into this type first, and dropping what fails) and sends it
 	// through Sanitize.
 	Proxyless *ProxylessConfig `json:"proxyless,omitempty"`
+
+	// ProxylessProbes are synthetic fetches the client runs through its
+	// proxyless path, returning each one's result in its next
+	// ConfigRequest.ProxylessProbeResults. Sent only to clients advertising
+	// CapabilityProxylessProbes.
+	ProxylessProbes []ProxylessProbe `json:"proxyless_probes,omitempty"`
+}
+
+// Proxyless probe networks.
+const (
+	// ProxylessProbeNetworkTCP fetches the URL over HTTPS through the
+	// proxyless smart dialer.
+	ProxylessProbeNetworkTCP = "tcp"
+	// ProxylessProbeNetworkQUIC fetches the URL over HTTP/3 through the
+	// proxyless UDP path.
+	ProxylessProbeNetworkQUIC = "quic"
+)
+
+// ProxylessProbe is one synthetic fetch of a real asset on a site, made
+// directly (without a proxy) through the client's proxyless path.
+type ProxylessProbe struct {
+	// ID identifies the probe within a config response.
+	ID string `json:"id"`
+	// URL is the asset to fetch.
+	URL string `json:"url"`
+	// Network is how to fetch it, ProxylessProbeNetworkTCP or
+	// ProxylessProbeNetworkQUIC.
+	Network string `json:"network"`
+	// Bytes is how many bytes of the response body to download before the
+	// probe counts as completed, so a flow that dies after the handshake is
+	// caught. Zero means the whole body.
+	Bytes int `json:"bytes,omitempty"`
+	// TimeoutMs bounds the whole probe, in milliseconds. Zero means the
+	// client's default.
+	TimeoutMs int `json:"timeout_ms,omitempty"`
+	// Token is opaque to the client, which returns it unchanged in the
+	// probe's ProxylessProbeResult.
+	Token string `json:"token"`
+}
+
+// Proxyless probe outcomes, the furthest stage a probe reached.
+const (
+	// ProxylessProbeOutcomeDialFailed: the connection was never established.
+	ProxylessProbeOutcomeDialFailed = "dial_failed"
+	// ProxylessProbeOutcomeHandshakeFailed: the connection was established
+	// but the TLS or QUIC handshake failed.
+	ProxylessProbeOutcomeHandshakeFailed = "handshake_failed"
+	// ProxylessProbeOutcomeStalled: the handshake succeeded but the download
+	// stopped or timed out before reaching the probe's Bytes.
+	ProxylessProbeOutcomeStalled = "stalled"
+	// ProxylessProbeOutcomeCompleted: the download reached the probe's Bytes,
+	// or the end of the body.
+	ProxylessProbeOutcomeCompleted = "completed"
+)
+
+// ProxylessProbeResult reports how one ProxylessProbe went.
+type ProxylessProbeResult struct {
+	// Token is the probe's Token, unchanged.
+	Token string `json:"token"`
+	// Outcome is one of the ProxylessProbeOutcome* constants.
+	Outcome string `json:"outcome"`
+	// TTFBMs is the time from the start of the probe to the first response
+	// byte, in milliseconds. Zero if no byte arrived.
+	TTFBMs int `json:"ttfb_ms,omitempty"`
+	// Bytes is how many response body bytes arrived.
+	Bytes int64 `json:"bytes,omitempty"`
+	// DurationMs is how long the probe took, in milliseconds.
+	DurationMs int `json:"duration_ms,omitempty"`
 }
 
 // ProxylessConfig tunes the client's proxyless hedge and outbound.
@@ -423,4 +498,8 @@ type ConfigRequest struct {
 	// Omitted when empty, so a client holding nothing — or one built without
 	// module support — sends exactly what it always sent.
 	Modules map[string]uint32 `json:"modules,omitempty"`
+
+	// ProxylessProbeResults reports the ProxylessProbes the client ran since
+	// its previous config request. Omitted when empty.
+	ProxylessProbeResults []ProxylessProbeResult `json:"proxyless_probe_results,omitempty"`
 }
