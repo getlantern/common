@@ -240,6 +240,57 @@ func TestNonSelectableOutboundsRoundTrip(t *testing.T) {
 	}
 }
 
+// Older clients reject a config naming a field they don't know, so the
+// response must leave proxyless_probes out entirely when there are none.
+func TestProxylessProbesRoundTrip(t *testing.T) {
+	probe := ProxylessProbe{
+		ID:        "p1",
+		URL:       "https://static.example.com/a.js",
+		Network:   ProxylessProbeNetworkQUIC,
+		Bytes:     102400,
+		TimeoutMs: 8000,
+		Token:     "pp1.abc.def",
+	}
+	data, err := json.Marshal(ConfigResponse{ProxylessProbes: []ProxylessProbe{probe}})
+	assert.NoError(t, err)
+	for _, key := range []string{`"proxyless_probes"`, `"id"`, `"url"`, `"network"`, `"bytes"`, `"timeout_ms"`, `"token"`} {
+		assert.Contains(t, string(data), key)
+	}
+	var deserialized ConfigResponse
+	assert.NoError(t, json.Unmarshal(data, &deserialized))
+	assert.Equal(t, []ProxylessProbe{probe}, deserialized.ProxylessProbes)
+
+	for _, empty := range []ConfigResponse{{}, {ProxylessProbes: []ProxylessProbe{}}} {
+		data, err = json.Marshal(empty)
+		assert.NoError(t, err)
+		assert.NotContains(t, string(data), "proxyless_probes")
+	}
+}
+
+func TestProxylessProbeResultsRoundTrip(t *testing.T) {
+	result := ProxylessProbeResult{
+		Token:      "pp1.abc.def",
+		Outcome:    ProxylessProbeOutcomeDialFailed,
+		TTFBMs:     120,
+		Bytes:      4096,
+		DurationMs: 900,
+	}
+	data, err := json.Marshal(ConfigRequest{ProxylessProbeResults: []ProxylessProbeResult{result}})
+	assert.NoError(t, err)
+	for _, key := range []string{`"proxyless_probe_results"`, `"token"`, `"outcome"`, `"ttfb_ms"`, `"bytes"`, `"duration_ms"`} {
+		assert.Contains(t, string(data), key)
+	}
+	var deserialized ConfigRequest
+	assert.NoError(t, json.Unmarshal(data, &deserialized))
+	assert.Equal(t, []ProxylessProbeResult{result}, deserialized.ProxylessProbeResults)
+
+	for _, empty := range []ConfigRequest{{}, {ProxylessProbeResults: []ProxylessProbeResult{}}} {
+		data, err = json.Marshal(empty)
+		assert.NoError(t, err)
+		assert.NotContains(t, string(data), "proxyless_probe_results")
+	}
+}
+
 func TestCapabilitiesRoundTrip(t *testing.T) {
 	original := ConfigRequest{
 		Capabilities: []string{CapabilityNonSelectableOutbounds, CapabilityOutboundEvaluation},
