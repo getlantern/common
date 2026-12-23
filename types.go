@@ -120,12 +120,12 @@ const (
 	// keep the first names they saw, so localizing theirs lists a country twice.
 	CapabilityLocalizedLocations = "localized_locations"
 
-	// CapabilityProxylessProbes: the client runs the ProxylessProbes in a
-	// ConfigResponse through its proxyless path and returns their results in
-	// its next ConfigRequest.ProxylessProbeResults. Earlier clients reject a
-	// config with an unknown field, so the server sends probes only to clients
-	// advertising this.
-	CapabilityProxylessProbes = "proxyless_probes"
+	// CapabilityProxylessProbeGroups: the client runs the ProxylessProbes in a
+	// ConfigResponse, each a group of strategies, and reports each group in its
+	// next ConfigRequest.ProxylessProbeResults. Development builds that
+	// advertise "proxyless_probes" ran an earlier shape, one fetch per probe,
+	// and must not be sent this one.
+	CapabilityProxylessProbeGroups = "proxyless_probe_groups"
 )
 
 type ServerLocation struct {
@@ -302,69 +302,115 @@ type ConfigResponse struct {
 	// ProxylessProbes are synthetic fetches the client runs through its
 	// proxyless path, returning each one's result in its next
 	// ConfigRequest.ProxylessProbeResults. Sent only to clients advertising
-	// CapabilityProxylessProbes.
+	// CapabilityProxylessProbeGroups.
 	ProxylessProbes []ProxylessProbe `json:"proxyless_probes,omitempty"`
 }
 
 // Proxyless probe networks.
 const (
-	// ProxylessProbeNetworkTCP fetches the URL over HTTPS through the
-	// proxyless smart dialer.
+	// ProxylessProbeNetworkTCP fetches over HTTPS on TCP.
 	ProxylessProbeNetworkTCP = "tcp"
-	// ProxylessProbeNetworkQUIC fetches the URL over HTTP/3 through the
-	// proxyless UDP path.
+	// ProxylessProbeNetworkQUIC fetches over HTTP/3.
 	ProxylessProbeNetworkQUIC = "quic"
 )
 
-// ProxylessProbe is one synthetic fetch of a real asset on a site, made
-// directly (without a proxy) through the client's proxyless path.
+// ProxylessProbeStrategyPlain is the strategy of a direct fetch with no
+// evasion.
+const ProxylessProbeStrategyPlain = ""
+
+// ProxylessProbe compares strategies for reaching one site directly, without
+// a proxy, from one device. The client fetches ControlURL, then URL once per
+// strategy, then ControlURL again. It resolves each host once, so every
+// strategy reaches the same address.
 type ProxylessProbe struct {
 	// ID identifies the probe within a config response.
 	ID string `json:"id"`
 	// URL is the asset to fetch.
 	URL string `json:"url"`
-	// Network is how to fetch it, ProxylessProbeNetworkTCP or
+	// ControlURL is an asset on a site that isn't blocked, fetched with
+	// ProxylessProbeStrategyPlain over Network. When it can't be fetched, the
+	// device's own connection may explain a failure to fetch URL.
+	ControlURL string `json:"control_url"`
+	// Network is how to fetch both, ProxylessProbeNetworkTCP or
 	// ProxylessProbeNetworkQUIC.
 	Network string `json:"network"`
-	// Bytes is how many bytes of the response body to download before the
-	// probe counts as completed, so a flow that dies after the handshake is
+	// Strategies are the strategies to try, as Outline SDK config URLs such
+	// as "tlsfrag:1" or "quicprelude:count=1". The client picks the order,
+	// with ProxylessProbeStrategyPlain last: a plain fetch is the likeliest to
+	// make a censor block the address for a while.
+	Strategies []string `json:"strategies"`
+	// Bytes is how many bytes of the response body to download before a
+	// fetch counts as completed, so a flow that dies after the handshake is
 	// caught. Zero means the whole body.
 	Bytes int `json:"bytes,omitempty"`
-	// TimeoutMs bounds the whole probe, in milliseconds. Zero means the
-	// client's default.
+	// TimeoutMs bounds each fetch, in milliseconds. Zero means the client's
+	// default.
 	TimeoutMs int `json:"timeout_ms,omitempty"`
+	// GapMs is the least time between two fetches, in milliseconds. Zero
+	// means the client's default.
+	GapMs int `json:"gap_ms,omitempty"`
 	// Token is opaque to the client, which returns it unchanged in the
 	// probe's ProxylessProbeResult.
 	Token string `json:"token"`
 }
 
-// Proxyless probe outcomes, the furthest stage a probe reached.
+// Outcomes of one fetch.
 const (
-	// ProxylessProbeOutcomeDialFailed: the connection was never established.
-	ProxylessProbeOutcomeDialFailed = "dial_failed"
-	// ProxylessProbeOutcomeHandshakeFailed: the connection was established
-	// but the TLS or QUIC handshake failed.
+	// ProxylessProbeOutcomeDNSFailed: the host didn't resolve.
+	ProxylessProbeOutcomeDNSFailed = "dns_failed"
+	// ProxylessProbeOutcomeConnectFailed: the TCP connection, or the UDP
+	// socket, wasn't established, as when the address is blocked.
+	ProxylessProbeOutcomeConnectFailed = "connect_failed"
+	// ProxylessProbeOutcomeHandshakeTimeout: the TLS or QUIC handshake got no
+	// complete answer in time. QUIC has no separate connect step, so an
+	// address blocked for UDP ends here too.
+	ProxylessProbeOutcomeHandshakeTimeout = "handshake_timeout"
+	// ProxylessProbeOutcomeHandshakeReset: the connection was reset or closed
+	// during the handshake.
+	ProxylessProbeOutcomeHandshakeReset = "handshake_reset"
+	// ProxylessProbeOutcomeHandshakeFailed: the handshake failed another way,
+	// such as a certificate for another site.
 	ProxylessProbeOutcomeHandshakeFailed = "handshake_failed"
-	// ProxylessProbeOutcomeStalled: the handshake succeeded but the download
-	// stopped or timed out before reaching the probe's Bytes.
+	// ProxylessProbeOutcomeBadStatus: the site answered with a status other
+	// than 2xx, which says the asset is wrong, not that the site is blocked.
+	ProxylessProbeOutcomeBadStatus = "bad_status"
+	// ProxylessProbeOutcomeStalled: the handshake succeeded but the response
+	// stopped, was reset or timed out before the probe's Bytes.
 	ProxylessProbeOutcomeStalled = "stalled"
 	// ProxylessProbeOutcomeCompleted: the download reached the probe's Bytes,
 	// or the end of the body.
 	ProxylessProbeOutcomeCompleted = "completed"
+	// ProxylessProbeOutcomeUnsupported: the client can't run the strategy,
+	// so nothing was sent.
+	ProxylessProbeOutcomeUnsupported = "unsupported"
 )
 
 // ProxylessProbeResult reports how one ProxylessProbe went.
 type ProxylessProbeResult struct {
 	// Token is the probe's Token, unchanged.
 	Token string `json:"token"`
+	// ControlBefore and ControlAfter are the outcomes of fetching ControlURL
+	// before and after the strategies. When ControlBefore isn't
+	// ProxylessProbeOutcomeCompleted nothing else ran: ControlAfter and
+	// Attempts are empty.
+	ControlBefore string `json:"control_before"`
+	ControlAfter  string `json:"control_after,omitempty"`
+	// Attempts are the fetches of URL, in the order they ran.
+	Attempts []ProxylessProbeAttempt `json:"attempts,omitempty"`
+}
+
+// ProxylessProbeAttempt is one fetch of a probe's URL.
+type ProxylessProbeAttempt struct {
+	// Strategy is the entry of the probe's Strategies used.
+	Strategy string `json:"strategy"`
 	// Outcome is one of the ProxylessProbeOutcome* constants.
 	Outcome string `json:"outcome"`
-	// TTFBMs is the time from the start of the probe to the first response
+	// TTFBMs is the time from the start of the fetch to the first response
 	// byte, in milliseconds. Zero if no byte arrived.
 	TTFBMs int `json:"ttfb_ms,omitempty"`
 	// Bytes is how many response body bytes arrived.
 	Bytes int64 `json:"bytes,omitempty"`
-	// DurationMs is how long the probe took, in milliseconds.
+	// DurationMs is how long the fetch took, in milliseconds.
 	DurationMs int `json:"duration_ms,omitempty"`
 }
 
