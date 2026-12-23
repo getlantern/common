@@ -244,16 +244,22 @@ func TestNonSelectableOutboundsRoundTrip(t *testing.T) {
 // response must leave proxyless_probes out entirely when there are none.
 func TestProxylessProbesRoundTrip(t *testing.T) {
 	probe := ProxylessProbe{
-		ID:        "p1",
-		URL:       "https://static.example.com/a.js",
-		Network:   ProxylessProbeNetworkQUIC,
-		Bytes:     102400,
-		TimeoutMs: 8000,
-		Token:     "pp1.abc.def",
+		ID:         "p1",
+		URL:        "https://static.example.com/a.js",
+		ControlURL: "https://control.example.net/b.js",
+		Network:    ProxylessProbeNetworkQUIC,
+		Strategies: []string{"quicprelude:count=1", ProxylessProbeStrategyPlain},
+		Bytes:      102400,
+		TimeoutMs:  8000,
+		GapMs:      20000,
+		Token:      "pp2.abc.def",
 	}
 	data, err := json.Marshal(ConfigResponse{ProxylessProbes: []ProxylessProbe{probe}})
 	assert.NoError(t, err)
-	for _, key := range []string{`"proxyless_probes"`, `"id"`, `"url"`, `"network"`, `"bytes"`, `"timeout_ms"`, `"token"`} {
+	for _, key := range []string{
+		`"proxyless_probes"`, `"id"`, `"url"`, `"control_url"`, `"network"`,
+		`"strategies":["quicprelude:count=1",""]`, `"bytes"`, `"timeout_ms"`, `"gap_ms"`, `"token"`,
+	} {
 		assert.Contains(t, string(data), key)
 	}
 	var deserialized ConfigResponse
@@ -269,15 +275,20 @@ func TestProxylessProbesRoundTrip(t *testing.T) {
 
 func TestProxylessProbeResultsRoundTrip(t *testing.T) {
 	result := ProxylessProbeResult{
-		Token:      "pp1.abc.def",
-		Outcome:    ProxylessProbeOutcomeDialFailed,
-		TTFBMs:     120,
-		Bytes:      4096,
-		DurationMs: 900,
+		Token:         "pp2.abc.def",
+		ControlBefore: ProxylessProbeOutcomeCompleted,
+		ControlAfter:  ProxylessProbeOutcomeCompleted,
+		Attempts: []ProxylessProbeAttempt{
+			{Strategy: "tlsfrag:1", Outcome: ProxylessProbeOutcomeCompleted, TTFBMs: 120, Bytes: 4096, DurationMs: 900},
+			{Strategy: ProxylessProbeStrategyPlain, Outcome: ProxylessProbeOutcomeHandshakeReset},
+		},
 	}
 	data, err := json.Marshal(ConfigRequest{ProxylessProbeResults: []ProxylessProbeResult{result}})
 	assert.NoError(t, err)
-	for _, key := range []string{`"proxyless_probe_results"`, `"token"`, `"outcome"`, `"ttfb_ms"`, `"bytes"`, `"duration_ms"`} {
+	for _, key := range []string{
+		`"proxyless_probe_results"`, `"token"`, `"control_before"`, `"control_after"`, `"attempts"`,
+		`"strategy":""`, `"outcome"`, `"ttfb_ms"`, `"bytes"`, `"duration_ms"`,
+	} {
 		assert.Contains(t, string(data), key)
 	}
 	var deserialized ConfigRequest
