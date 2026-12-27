@@ -126,6 +126,12 @@ const (
 	// advertise "proxyless_probes" ran an earlier shape, one fetch per probe,
 	// and must not be sent this one.
 	CapabilityProxylessProbeGroups = "proxyless_probe_groups"
+
+	// CapabilityProxylessProbeControlNetwork: the client honors
+	// ProxylessProbe.ControlNetwork. Earlier clients ignore it and fetch the
+	// control over Network, so the server sends probes that set it only to
+	// clients advertising this.
+	CapabilityProxylessProbeControlNetwork = "proxyless_probe_control_network"
 )
 
 type ServerLocation struct {
@@ -328,10 +334,15 @@ type ProxylessProbe struct {
 	// URL is the asset to fetch.
 	URL string `json:"url"`
 	// ControlURL is an asset on a site that isn't blocked, fetched with
-	// ProxylessProbeStrategyPlain over Network. When it can't be fetched, the
-	// device's own connection may explain a failure to fetch URL.
+	// ProxylessProbeStrategyPlain over ControlNetwork. When it can't be
+	// fetched, the device's own connection may explain a failure to fetch URL.
 	ControlURL string `json:"control_url"`
-	// Network is how to fetch both, ProxylessProbeNetworkTCP or
+	// ControlNetwork is how to fetch ControlURL, one of Network's values.
+	// Empty means Network. Where all plain QUIC is blocked, a QUIC control
+	// always fails and no strategy is tried; a TCP one still shows that the
+	// device is online, but not that its network carries QUIC.
+	ControlNetwork string `json:"control_network,omitempty"`
+	// Network is how to fetch URL, ProxylessProbeNetworkTCP or
 	// ProxylessProbeNetworkQUIC.
 	Network string `json:"network"`
 	// Strategies are the strategies to try, as Outline SDK config URLs such
@@ -395,6 +406,10 @@ type ProxylessProbeResult struct {
 	// Attempts are empty.
 	ControlBefore string `json:"control_before"`
 	ControlAfter  string `json:"control_after,omitempty"`
+	// SiteIP is the address URL's host resolved to, which every attempt used.
+	// Empty when it didn't resolve or wasn't looked up, and from earlier
+	// clients.
+	SiteIP string `json:"site_ip,omitempty"`
 	// Attempts are the fetches of URL, in the order they ran.
 	Attempts []ProxylessProbeAttempt `json:"attempts,omitempty"`
 }
