@@ -343,8 +343,8 @@ const ProxylessProbeStrategyPlain = ""
 // An attempt whose connection fails before the move has a connect_failed or
 // handshake_* outcome, which is about the proxy and the site rather than the
 // censor. One whose connection fails after it is ProxylessProbeOutcomeStalled.
-// The other outcomes mean what they do for any strategy. A client with no proxy
-// that carries UDP reports ProxylessProbeOutcomeUnsupported.
+// The other outcomes mean what they do for any strategy. A client with no
+// working proxy that carries UDP reports ProxylessProbeOutcomeUnsupported.
 const ProxylessProbeStrategyQUICStep = "quicstep"
 
 // ProxylessProbe compares strategies for reaching one site directly, without
