@@ -347,7 +347,8 @@ const ProxylessProbeStrategyPlain = ""
 const ProxylessProbeStrategyQUICStep = "quicstep"
 
 // ProxylessProbe compares strategies for reaching one site directly, without
-// a proxy, from one device. The client fetches ControlURL, then URL once per
+// a proxy, from one device, except that ProxylessProbeStrategyQUICStep uses
+// one for its handshake. The client fetches ControlURL, then URL once per
 // strategy, then ControlURL again. It resolves each host once, so every
 // strategy reaches the same address.
 type ProxylessProbe struct {
