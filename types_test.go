@@ -246,10 +246,11 @@ func TestProxylessProbesRoundTrip(t *testing.T) {
 	probe := ProxylessProbe{
 		ID:             "p1",
 		URL:            "https://static.example.com/a.js",
+		AddressHost:    "www.example.com",
 		ControlURL:     "https://control.example.net/b.js",
 		ControlNetwork: ProxylessProbeNetworkTCP,
 		Network:        ProxylessProbeNetworkQUIC,
-		Strategies:     []string{"quicprelude:count=1", ProxylessProbeStrategyPlain},
+		Strategies:     []string{"quicprelude:count=1", ProxylessProbeStrategyQUICStep, ProxylessProbeStrategyPlain},
 		Bytes:          102400,
 		TimeoutMs:      8000,
 		GapMs:          20000,
@@ -258,8 +259,8 @@ func TestProxylessProbesRoundTrip(t *testing.T) {
 	data, err := json.Marshal(ConfigResponse{ProxylessProbes: []ProxylessProbe{probe}})
 	assert.NoError(t, err)
 	for _, key := range []string{
-		`"proxyless_probes"`, `"id"`, `"url"`, `"control_url"`, `"control_network":"tcp"`, `"network":"quic"`,
-		`"strategies":["quicprelude:count=1",""]`, `"bytes"`, `"timeout_ms"`, `"gap_ms"`, `"token"`,
+		`"proxyless_probes"`, `"id"`, `"url"`, `"address_host":"www.example.com"`, `"control_url"`, `"control_network":"tcp"`, `"network":"quic"`,
+		`"strategies":["quicprelude:count=1","quicstep",""]`, `"bytes"`, `"timeout_ms"`, `"gap_ms"`, `"token"`,
 	} {
 		assert.Contains(t, string(data), key)
 	}
@@ -267,9 +268,10 @@ func TestProxylessProbesRoundTrip(t *testing.T) {
 	assert.NoError(t, json.Unmarshal(data, &deserialized))
 	assert.Equal(t, []ProxylessProbe{probe}, deserialized.ProxylessProbes)
 
-	probe.ControlNetwork = ""
+	probe.ControlNetwork, probe.AddressHost = "", ""
 	data, err = json.Marshal(probe)
 	assert.NoError(t, err)
+	assert.NotContains(t, string(data), "address_host")
 	assert.NotContains(t, string(data), "control_network")
 
 	for _, empty := range []ConfigResponse{{}, {ProxylessProbes: []ProxylessProbe{}}} {

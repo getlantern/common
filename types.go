@@ -132,6 +132,17 @@ const (
 	// control over Network, so the server sends probes that set it only to
 	// clients advertising this.
 	CapabilityProxylessProbeControlNetwork = "proxyless_probe_control_network"
+
+	// CapabilityProxylessProbeAddressHost: the client honors
+	// ProxylessProbe.AddressHost. Earlier clients ignore it and connect to the
+	// URL's own address, so the server sends probes that set it only to clients
+	// advertising this.
+	CapabilityProxylessProbeAddressHost = "proxyless_probe_address_host"
+
+	// CapabilityProxylessProbeQUICStep: the client can run
+	// ProxylessProbeStrategyQUICStep. The server leaves that strategy out of
+	// probes for clients not advertising this.
+	CapabilityProxylessProbeQUICStep = "proxyless_probe_quicstep"
 )
 
 type ServerLocation struct {
@@ -324,6 +335,17 @@ const (
 // evasion.
 const ProxylessProbeStrategyPlain = ""
 
+// ProxylessProbeStrategyQUICStep is a strategy for ProxylessProbeNetworkQUIC
+// only. The client completes the QUIC handshake through one of its proxies,
+// then sends the rest of the connection directly, so a censor on the direct
+// path never sees the handshake or the name in it.
+//
+// An attempt that fails before the move has a connect_failed or handshake_*
+// outcome, which is about the proxy and the site rather than the censor. One
+// that fails after it is ProxylessProbeOutcomeStalled. A client with no proxy
+// that carries UDP reports ProxylessProbeOutcomeUnsupported.
+const ProxylessProbeStrategyQUICStep = "quicstep"
+
 // ProxylessProbe compares strategies for reaching one site directly, without
 // a proxy, from one device. The client fetches ControlURL, then URL once per
 // strategy, then ControlURL again. It resolves each host once, so every
@@ -333,6 +355,11 @@ type ProxylessProbe struct {
 	ID string `json:"id"`
 	// URL is the asset to fetch.
 	URL string `json:"url"`
+	// AddressHost, when set, is the host whose address every fetch of URL
+	// connects to, in place of URL's own. TLS and HTTP still name URL's host,
+	// so an asset that loads this way and not at its own address is blocked by
+	// address rather than by name. ControlURL is unaffected.
+	AddressHost string `json:"address_host,omitempty"`
 	// ControlURL is an asset on a site that isn't blocked, fetched with
 	// ProxylessProbeStrategyPlain over ControlNetwork. When it can't be
 	// fetched, the device's own connection may explain a failure to fetch URL.
@@ -346,7 +373,8 @@ type ProxylessProbe struct {
 	// ProxylessProbeNetworkQUIC.
 	Network string `json:"network"`
 	// Strategies are the strategies to try, as Outline SDK config URLs such
-	// as "tlsfrag:1" or "quicprelude:count=1". The client picks the order,
+	// as "tlsfrag:1" or "quicprelude:count=1", or
+	// ProxylessProbeStrategyQUICStep. The client picks the order,
 	// with ProxylessProbeStrategyPlain last: a plain fetch is the likeliest to
 	// make a censor block the address for a while.
 	Strategies []string `json:"strategies"`
@@ -406,7 +434,8 @@ type ProxylessProbeResult struct {
 	// Attempts are empty.
 	ControlBefore string `json:"control_before"`
 	ControlAfter  string `json:"control_after,omitempty"`
-	// SiteIP is the address URL's host resolved to, which every attempt used.
+	// SiteIP is the address URL's host, or the probe's AddressHost, resolved
+	// to, which every attempt used.
 	// Empty when it didn't resolve or wasn't looked up, and from earlier
 	// clients.
 	SiteIP string `json:"site_ip,omitempty"`
