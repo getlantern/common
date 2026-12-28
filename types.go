@@ -340,9 +340,10 @@ const ProxylessProbeStrategyPlain = ""
 // then sends the rest of the connection directly, so a censor on the direct
 // path never sees the handshake or the name in it.
 //
-// An attempt that fails before the move has a connect_failed or handshake_*
-// outcome, which is about the proxy and the site rather than the censor. One
-// that fails after it is ProxylessProbeOutcomeStalled. A client with no proxy
+// An attempt whose connection fails before the move has a connect_failed or
+// handshake_* outcome, which is about the proxy and the site rather than the
+// censor. One whose connection fails after it is ProxylessProbeOutcomeStalled.
+// The other outcomes mean what they do for any strategy. A client with no proxy
 // that carries UDP reports ProxylessProbeOutcomeUnsupported.
 const ProxylessProbeStrategyQUICStep = "quicstep"
 
@@ -358,8 +359,8 @@ type ProxylessProbe struct {
 	URL string `json:"url"`
 	// AddressHost, when set, is the host whose address every fetch of URL
 	// connects to, in place of URL's own. TLS and HTTP still name URL's host,
-	// so an asset that loads this way and not at its own address is blocked by
-	// address rather than by name. ControlURL is unaffected.
+	// so an asset that loads this way and not at its own address points to a
+	// problem with that address rather than with the name. ControlURL is unaffected.
 	AddressHost string `json:"address_host,omitempty"`
 	// ControlURL is an asset on a site that isn't blocked, fetched with
 	// ProxylessProbeStrategyPlain over ControlNetwork. When it can't be
