@@ -1,8 +1,13 @@
 package usermessage
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -36,6 +41,11 @@ func (r UserMessageRequest) Validate() error {
 	}
 	if err := r.Capabilities.Validate(); err != nil {
 		return err
+	}
+	if r.CachedCardDeliveryID != "" {
+		if err := validateOpaqueID("cached_card_delivery_id", r.CachedCardDeliveryID, MaxDiagnosticIDLength); err != nil {
+			return err
+		}
 	}
 	if len(r.SeenDisplayIDs) > MaxSeenDisplayIDs {
 		return invalid("seen_display_ids", fmt.Sprintf("must contain at most %d entries", MaxSeenDisplayIDs))
@@ -111,6 +121,17 @@ func (r UserMessageResponse) Validate() error {
 			fmt.Sprintf("must be between 1 and %d", MaxPollIntervalSeconds),
 		)
 	}
+	if r.FallbackMessage != nil {
+		if r.Message == nil || r.Message.Surface != SurfaceImageCard || r.FallbackMessage.Surface != SurfaceSnackbar {
+			return invalid("fallback_message", "must be a snackbar alternative to an image card")
+		}
+		if err := r.FallbackMessage.Validate(); err != nil {
+			if fieldErr, ok := err.(*ValidationError); ok {
+				return invalid("fallback_"+fieldErr.Field, fieldErr.Reason)
+			}
+			return err
+		}
+	}
 	if r.Message != nil {
 		return r.Message.Validate()
 	}
@@ -135,10 +156,24 @@ func (m ResolvedUserMessage) Validate() error {
 	if !m.Surface.Valid() {
 		return invalid("message.surface", fmt.Sprintf("unsupported value %q", m.Surface))
 	}
+	if m.Surface == SurfaceImageCard {
+		if m.Card == nil {
+			return invalid("message.card", "is required for an image card")
+		}
+		if err := m.Card.Validate(); err != nil {
+			return err
+		}
+	} else if m.Card != nil {
+		return invalid("message.card", "is only supported on an image card")
+	}
 	if err := validateLocale("message.locale", m.Locale); err != nil {
 		return err
 	}
-	if err := validatePlainText("message.body", m.Body, MaxMessageBodyLength, true, true); err != nil {
+	if m.Surface == SurfaceImageCard {
+		if err := ValidateCardText("message.body", m.Body, MaxMessageBodyLength, true); err != nil {
+			return err
+		}
+	} else if err := validatePlainText("message.body", m.Body, MaxMessageBodyLength, true, true); err != nil {
 		return err
 	}
 	if m.ExpiresAt.IsZero() {
@@ -190,7 +225,7 @@ func (a Action) Validate() error {
 
 // Valid reports whether s is supported by this version of the contract.
 func (s Surface) Valid() bool {
-	return s == SurfaceSnackbar
+	return s == SurfaceSnackbar || s == SurfaceImageCard
 }
 
 // Valid reports whether t is supported by this version of the contract.
@@ -270,4 +305,53 @@ func containsDisallowedControl(value string, allowLineBreaks bool) bool {
 
 func invalid(field, reason string) error {
 	return &ValidationError{Field: field, Reason: reason}
+}
+
+// Validate checks the size and dimensions before decoding the full image.
+// Callers must restore omitted image bytes from the matching delivery cache first.
+func (c ImageCard) Validate() error {
+	if err := ValidateCardText("message.card.title", c.Title, MaxCardTitleLength, true); err != nil {
+		return err
+	}
+	if err := ValidateCardText("message.card.overline", c.Overline, MaxCardOverlineLength, false); err != nil {
+		return err
+	}
+	w, h, err := CardImageSize(c.Image)
+	if err != nil {
+		return invalid("message.card.image", err.Error())
+	}
+	if w != c.Width || h != c.Height {
+		return invalid("message.card.image", "image must match its declared dimensions")
+	}
+	if _, _, err := image.Decode(bytes.NewReader(c.Image)); err != nil {
+		return invalid("message.card.image", "image data is incomplete or invalid")
+	}
+	return nil
+}
+
+// CardImageSize checks the JPEG or PNG header and size limits without decoding pixels.
+func CardImageSize(data []byte) (width, height int, err error) {
+	if len(data) == 0 || len(data) > MaxCardImageBytes {
+		return 0, 0, fmt.Errorf("image must be between 1 and %d bytes", MaxCardImageBytes)
+	}
+	decode := jpeg.DecodeConfig
+	if bytes.HasPrefix(data, []byte("\x89PNG\r\n\x1a\n")) {
+		decode = png.DecodeConfig
+	}
+	cfg, err := decode(bytes.NewReader(data))
+	if err != nil {
+		return 0, 0, fmt.Errorf("expected a JPEG or PNG image")
+	}
+	w, h := cfg.Width, cfg.Height
+	if h < 1 || w < h || w > MaxCardImageDimension || w*9 > h*16 {
+		return 0, 0, fmt.Errorf("image must be between square and 16:9, up to %d pixels per side", MaxCardImageDimension)
+	}
+	return w, h, nil
+}
+
+var cardBold = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+
+// ValidateCardText applies the same visible-text rules at publication and delivery.
+func ValidateCardText(field, value string, max int, required bool) error {
+	return validatePlainText(field, cardBold.ReplaceAllString(value, "$1"), max, true, required)
 }

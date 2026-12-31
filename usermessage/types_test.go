@@ -1,8 +1,12 @@
 package usermessage
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"image"
+	"image/jpeg"
+	"image/png"
 	"strings"
 	"testing"
 	"time"
@@ -535,4 +539,104 @@ func assertValidationField(t *testing.T, err error, field string) {
 	var validationErr *ValidationError
 	require.True(t, errors.As(err, &validationErr))
 	assert.Equal(t, field, validationErr.Field)
+}
+
+func TestImageCardResponse(t *testing.T) {
+	img := image.NewRGBA(image.Rect(0, 0, 16, 9))
+	var pngBytes bytes.Buffer
+	require.NoError(t, png.Encode(&pngBytes, img))
+	response := validResponse()
+	fallback := *response.Message
+	response.FallbackMessage = &fallback
+	response.Message.Surface = SurfaceImageCard
+	response.Message.Card = &ImageCard{Title: "Community impact", Image: pngBytes.Bytes(), Width: 16, Height: 9}
+	require.NoError(t, response.Validate())
+	var decoded UserMessageResponse
+	data, err := json.Marshal(response)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(data, &decoded))
+	require.Equal(t, response, decoded)
+	for _, tc := range []struct {
+		name   string
+		change func(*ImageCard)
+	}{
+		{"missing raster", func(c *ImageCard) { c.Image = nil }},
+		{"oversized raster", func(c *ImageCard) { c.Image = make([]byte, MaxCardImageBytes+1) }},
+		{"wrong dimensions", func(c *ImageCard) { c.Width = 15 }},
+		{"missing title", func(c *ImageCard) { c.Title = " " }},
+		{"invalid bytes", func(c *ImageCard) { c.Image = []byte("not an image") }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := *response.Message.Card
+			tc.change(&card)
+			require.Error(t, card.Validate())
+		})
+	}
+	fallback.Body = ""
+	assertValidationField(t, response.Validate(), "fallback_message.body")
+	fallback.Body = "Read more"
+	fallback.Action = &Action{Type: ActionTypeOpenHTTPSURL, URL: "http://example.com"}
+	assertValidationField(t, response.Validate(), "fallback_message.action.url")
+	fallback.Surface = SurfaceImageCard
+	assertValidationField(t, response.Validate(), "fallback_message")
+	response.FallbackMessage = nil
+	response.Message.Surface = SurfaceSnackbar
+	require.Error(t, response.Validate())
+	response.Message.Surface = SurfaceImageCard
+	response.Message.Card = nil
+	require.Error(t, response.Validate())
+}
+
+func TestImageCardRejectsTruncatedPayload(t *testing.T) {
+	img := image.NewGray(image.Rect(0, 0, 16, 9))
+	var pngData, jpegData bytes.Buffer
+	require.NoError(t, png.Encode(&pngData, img))
+	require.NoError(t, jpeg.Encode(&jpegData, img, nil))
+
+	for _, tc := range []struct {
+		name string
+		data []byte
+		cut  int
+	}{
+		{"PNG header only", pngData.Bytes(), 33},
+		{"JPEG missing end marker", jpegData.Bytes(), jpegData.Len() - 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			card := ImageCard{Title: "Impact", Image: tc.data, Width: 16, Height: 9}
+			require.NoError(t, card.Validate())
+			card.Image = tc.data[:tc.cut]
+			_, _, err := CardImageSize(card.Image)
+			require.NoError(t, err)
+			assertValidationField(t, card.Validate(), "message.card.image")
+		})
+	}
+}
+
+func TestImageCardCapabilitiesAndCacheHint(t *testing.T) {
+	request := validRequest()
+	request.Capabilities.Surfaces = append(request.Capabilities.Surfaces, SurfaceImageCard)
+	request.CachedCardDeliveryID = "delivery-1"
+	require.NoError(t, request.Validate())
+	request.CachedCardDeliveryID = "not an ID"
+	require.Error(t, request.Validate())
+}
+
+func TestCardImageSizeRejectsUnsupportedDimensions(t *testing.T) {
+	for _, bounds := range []image.Rectangle{image.Rect(0, 0, 17, 9), image.Rect(0, 0, 9, 10), image.Rect(0, 0, MaxCardImageDimension+1, 1000)} {
+		var b bytes.Buffer
+		require.NoError(t, png.Encode(&b, image.NewGray(bounds)))
+		_, _, err := CardImageSize(b.Bytes())
+		require.Error(t, err)
+	}
+}
+
+func TestValidateCardText(t *testing.T) {
+	require.NoError(t, ValidateCardText("title", "in **Iran**", len("in Iran"), true))
+	require.NoError(t, ValidateCardText("title", "**一个**", len("一个"), true))
+	require.Error(t, ValidateCardText("title", "**一个**", len("一个")-1, true))
+	require.NoError(t, ValidateCardText("title", "**open", len("**open"), true))
+	require.Error(t, ValidateCardText("title", "**open", len("open"), true))
+	require.Error(t, ValidateCardText("title", "** **", MaxCardTitleLength, true))
+	require.Error(t, ValidateCardText("overline", "x\x00", MaxCardOverlineLength, false))
+	require.NoError(t, ValidateCardText("body", "a**b**", 2, true))
 }
